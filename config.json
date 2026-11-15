@@ -1,0 +1,10 @@
+{
+  "apps": [],
+  "tenantId": "",
+  "packageIdentifierPrefix": "com.intune-homebrew",
+  "upgradeOnReinstall": false,
+  "requireBrewTracking": true,
+  "installTimeoutSeconds": 480,
+  "forceRebuild": true,
+  "createAssignmentGroups": true
+}

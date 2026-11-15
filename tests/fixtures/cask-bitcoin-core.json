@@ -1,0 +1,116 @@
+{
+ "token": "bitcoin-core",
+ "full_token": "bitcoin-core",
+ "old_tokens": [],
+ "tap": "homebrew/cask",
+ "name": [
+  "Bitcoin Core"
+ ],
+ "desc": "Bitcoin client and wallet",
+ "homepage": "https://bitcoincore.org/",
+ "url": "https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-arm64-apple-darwin.zip",
+ "url_specs": {},
+ "version": "32.1",
+ "autobump": true,
+ "no_autobump_message": null,
+ "skip_livecheck": false,
+ "installed": null,
+ "installed_time": null,
+ "bundle_version": null,
+ "bundle_short_version": null,
+ "pinned": false,
+ "pinned_version": null,
+ "outdated": false,
+ "sha256": "6fb94e4d2254bf45f0f58a6679c10f16206c5e885be8541fd974d395fe49d46c",
+ "artifacts": [
+  {
+   "preflight_steps": [
+    {
+     "steps": [
+      {
+       "paths": [
+        {
+         "base": "staged_path",
+         "path": "Bitcoin-Qt.app"
+        }
+       ],
+       "permissions": "0755",
+       "type": "set_permissions"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "uninstall": [
+    {
+     "quit": "org.bitcoinfoundation.Bitcoin-Qt"
+    }
+   ]
+  },
+  {
+   "app": [
+    "Bitcoin-Qt.app",
+    {
+     "target": "Bitcoin Core.app"
+    }
+   ],
+   "target": "/Applications/Bitcoin Core.app"
+  },
+  {
+   "zap": [
+    {
+     "trash": [
+      "~/Library/Application Support/Bitcoin/blocks",
+      "~/Library/Application Support/Bitcoin/chainstate",
+      "~/Library/Preferences/org.bitcoin.Bitcoin-Qt.plist",
+      "~/Library/Preferences/org.bitcoinfoundation.Bitcoin-Qt.plist",
+      "~/Library/Saved Application State/org.bitcoinfoundation.Bitcoin-Qt.savedState"
+     ]
+    }
+   ]
+  }
+ ],
+ "caveats": null,
+ "caveats_rosetta": null,
+ "depends_on": {
+  "macos": {
+   ">=": [
+    "14"
+   ]
+  }
+ },
+ "conflicts_with": null,
+ "container": null,
+ "rename": [],
+ "auto_updates": null,
+ "deprecated": false,
+ "deprecation_date": null,
+ "deprecation_reason": null,
+ "deprecation_replacement_formula": null,
+ "deprecation_replacement_cask": null,
+ "deprecate_args": null,
+ "disabled": false,
+ "disable_date": null,
+ "disable_reason": null,
+ "disable_replacement_formula": null,
+ "disable_replacement_cask": null,
+ "disable_args": null,
+ "tap_git_head": "b6380956deb004cf88a7fdd1f8d6f8899fbfe88d",
+ "languages": [],
+ "ruby_source_path": "Casks/b/bitcoin-core.rb",
+ "ruby_source_checksum": {
+  "sha256": "8976092cb309f90e1dc205b7e80bf711e5381e2a1d50a919231565bf20c3f6c0"
+ },
+ "supported_platforms": [
+  "golden_gate",
+  "arm64_golden_gate",
+  "tahoe",
+  "arm64_tahoe",
+  "sequoia",
+  "arm64_sequoia",
+  "sonoma",
+  "arm64_sonoma"
+ ],
+ "generated_date": "2026-11-15"
+}

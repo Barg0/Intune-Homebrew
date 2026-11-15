@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # =============================================================================
-# update-brew-apps.sh — Keep brew-deployed apps current (Microsoft Intune)
+# update-brewapps.sh - Keep brew-deployed apps current (Microsoft Intune)
 # =============================================================================
 #
 # WHAT THIS DOES
@@ -13,29 +13,28 @@
 #       brew upgrade --cask               (GUI apps that DON'T self-update)
 #       brew cleanup                      (reclaim disk)
 #
-# WHY NOT  brew upgrade --greedy  BY DEFAULT?
+# WHY NOT A PLAIN  brew upgrade --greedy ?
 #   Casks marked `auto_updates true` (VS Code, Chrome, TeamViewer, Zoom,
 #   Teams, ...) update THEMSELVES. brew only records the version it installed,
 #   so once the app self-updates, brew's receipt goes stale and `--greedy`
-#   tries to "upgrade" an app that is already current — which fails, e.g.:
+#   tries to "upgrade" an app that is already current - which fails, e.g.:
 #       Error: visual-studio-code: It seems the App source
 #       '/tmp/brew_appdir_.../Visual Studio Code.app' is not there.
-#   ...on EVERY run, forever. So by default we let self-updaters update
-#   themselves (the app stays current either way) and only brew-upgrade the
-#   things that actually need it. Set GREEDY_AUTO_UPDATES=true to force them
-#   anyway — we then SKIP any cask whose on-disk version is already >= the tap
-#   version, which avoids the failure above.
+#   ...on EVERY run, forever. So with GREEDY_AUTO_UPDATES=true (the setting
+#   below) self-updating casks are upgraded one by one and any cask whose
+#   on-disk version is already >= the tap version is SKIPPED, which avoids the
+#   failure above. With false, self-updaters are left to their own updater.
 #
 # PKG/DMG CASKS
 #   Upgrading a pkg-type cask first UNINSTALLS the old version (launchctl,
-#   pkgutil --forget, rm of receipt-listed files — all via internal sudo) and
+#   pkgutil --forget, rm of receipt-listed files - all via internal sudo) and
 #   then re-runs `sudo /usr/sbin/installer`. We stage a temporary, SETENV-tagged
 #   NOPASSWD sudoers drop-in covering exactly those binaries around each cask
 #   upgrade so it succeeds non-interactively, then remove it (extends the
 #   installer-only rule used by build-pkg.sh, which only needs fresh installs).
 #
 # DEPLOY IN INTUNE
-#   Devices ▸ macOS ▸ Shell scripts ▸ Add
+#   Devices > macOS > Shell scripts > Add
 #     Run script as signed-in user : No   (must run as root)
 #     Script frequency             : e.g. every 1 day
 #     Max retries                  : 1-3
@@ -43,8 +42,8 @@
 
 
 # ---------------------------[ Behaviour Configuration ]----------------------
-# Force-upgrade self-updating casks via brew (see header). Default false.
-# When true, casks already current on disk are skipped (no spurious failures).
+# Also brew-upgrade self-updating casks (see header). Casks already current on
+# disk are skipped, so this causes no spurious failures. false = leave them alone.
 GREEDY_AUTO_UPDATES=true
 
 # Exit 1 (Intune marks the run "failed") if any package fails to upgrade.
@@ -56,17 +55,14 @@ FAIL_ON_PACKAGE_ERROR=false
 # currently OPEN on the device (replacing an in-use bundle is disruptive and
 # can fail with "It seems the App source ... is not there"; the cask is simply
 # retried on the next scheduled run). pkg-type casks (e.g. TeamViewer) are
-# never deferred — their background daemons would otherwise defer them forever.
+# never deferred - their background daemons would otherwise defer them forever.
 # Set false to always upgrade regardless of whether the app is running.
 SKIP_RUNNING_APPS=false
 # =============================================================================
 
 
-# ---------------------------[ Script Start Timestamp ]---------------------------
-SCRIPT_START_TIME=$(date +%s%N)
-
 # ---------------------------[ Script Name ]---------------------------
-SCRIPT_NAME="update-brew-apps"
+SCRIPT_NAME="update-brewapps"
 LOG_FILE_NAME="$(date '+%Y-%m-%d').log"
 
 # ---------------------------[ Logging Setup ]---------------------------
@@ -75,53 +71,56 @@ LOG_DEBUG=false
 LOG_GET=true
 LOG_RUN=true
 ENABLE_LOG_FILE=true
-LOG_FILE_DIRECTORY="/Library/Logs/IntuneLogs/Scripts/$SCRIPT_NAME"
+LOG_FILE_DIRECTORY="/Library/Logs/intune-logs/scripts/$SCRIPT_NAME"
 LOG_FILE="$LOG_FILE_DIRECTORY/$LOG_FILE_NAME"
 
 if [ "$ENABLE_LOG_FILE" = true ] && [ ! -d "$LOG_FILE_DIRECTORY" ]; then
     mkdir -p "$LOG_FILE_DIRECTORY"
 fi
 
+# ---------------------------[ Log Retention ]---------------------------
+# Keep only the newest LOG_RETENTION_COUNT log files in this folder; older ones are deleted.
+LOG_RETENTION_COUNT=14
+if [ "$ENABLE_LOG_FILE" = true ]; then
+    ls -1t "$LOG_FILE_DIRECTORY" 2>/dev/null | grep '\.log$' | tail -n +$((LOG_RETENTION_COUNT + 1)) |
+        while IFS= read -r OLD_LOG; do rm -f "$LOG_FILE_DIRECTORY/$OLD_LOG"; done
+fi
+
 # ---------------------------[ Logging Function ]---------------------------
 write_log() {
+    # Same tags and layout as Write-Log in modules/Logging.psm1: lower case, five wide.
+    # Old spellings (Success, Warning) still map; an unknown tag shows as error, never silently.
     local MESSAGE="$1"
-    local TAG="${2:-Info}"
+    local TAG
+    TAG=$(printf '%s' "${2:-info}" | tr '[:upper:]' '[:lower:]')
+
     [ "$LOG" = false ] && return
-    [ "$TAG" = "Debug" ] && [ "$LOG_DEBUG" = false ] && return
-    [ "$TAG" = "Get"   ] && [ "$LOG_GET"   = false ] && return
-    [ "$TAG" = "Run"   ] && [ "$LOG_RUN"   = false ] && return
-    local TIMESTAMP
-    TIMESTAMP=$(date "+%Y-%m-%d %H:%M:%S")
-    local VALID_TAGS=("Start" "Get" "Run" "Info" "Success" "Error" "Debug" "End")
-    local RAW_TAG="$TAG"
-    local IS_VALID=false
-    for T in "${VALID_TAGS[@]}"; do [ "$T" = "$RAW_TAG" ] && IS_VALID=true && break; done
-    [ "$IS_VALID" = false ] && RAW_TAG="Error"
-    local RAW_TAG_PADDED
-    RAW_TAG_PADDED=$(printf "%-7s" "$RAW_TAG")
-    local LOG_MESSAGE="$TIMESTAMP [  $RAW_TAG_PADDED ] $MESSAGE"
-    if [ "$ENABLE_LOG_FILE" = true ]; then
-        { echo "$LOG_MESSAGE" >> "$LOG_FILE"; } 2>/dev/null || true
-    fi
-    local COLOR_RESET="\033[0m"
-    local COLOR_WHITE="\033[1;37m"
-    local COLOR
-    case "$RAW_TAG" in
-        "Start")   COLOR="\033[0;36m"  ;;
-        "Get")     COLOR="\033[0;34m"  ;;
-        "Run")     COLOR="\033[0;35m"  ;;
-        "Info")    COLOR="\033[0;33m"  ;;
-        "Success") COLOR="\033[0;32m"  ;;
-        "Error")   COLOR="\033[0;31m"  ;;
-        "Debug")   COLOR="\033[0;33m"  ;;
-        "End")     COLOR="\033[0;36m"  ;;
-        *)         COLOR="\033[1;37m"  ;;
+    [ "$TAG" = "debug" ] && [ "$LOG_DEBUG" = false ] && return
+    [ "$TAG" = "get" ]   && [ "$LOG_GET" = false ] && return
+    [ "$TAG" = "run" ]   && [ "$LOG_RUN" = false ] && return
+
+    local SHOWN COLOR
+    case "$TAG" in
+        start)        SHOWN="start"; COLOR="\033[96m" ;;   # Cyan
+        get)          SHOWN="get";   COLOR="\033[94m" ;;   # Blue
+        run)          SHOWN="run";   COLOR="\033[95m" ;;   # Magenta
+        info)         SHOWN="info";  COLOR="\033[93m" ;;   # Yellow
+        warn|warning) SHOWN="warn";  COLOR="\033[33m" ;;   # DarkYellow
+        ok|success)   SHOWN="o.k.";  COLOR="\033[92m" ;;   # Green
+        error)        SHOWN="error"; COLOR="\033[91m" ;;   # Red
+        debug)        SHOWN="debug"; COLOR="\033[90m" ;;   # DarkGray
+        end)          SHOWN="end";   COLOR="\033[96m" ;;   # Cyan
+        *)            SHOWN="error"; COLOR="\033[91m" ;;
     esac
-    printf "%s " "$TIMESTAMP"
-    printf "${COLOR_WHITE}[ ${COLOR_RESET}"
-    printf "${COLOR}%s${COLOR_RESET}" "$RAW_TAG_PADDED"
-    printf "${COLOR_WHITE} ]${COLOR_RESET} "
-    printf "%s\n" "$MESSAGE"
+
+    local TIMESTAMP PADDED_TAG
+    TIMESTAMP=$(date "+%Y-%m-%d %H:%M:%S")
+    PADDED_TAG=$(printf "%-5s" "$SHOWN")
+
+    if [ "$ENABLE_LOG_FILE" = true ]; then
+        { echo "$TIMESTAMP [ $PADDED_TAG ] $MESSAGE" >> "$LOG_FILE"; } 2>/dev/null
+    fi
+    printf "%s \033[97m[\033[0m %b%s\033[0m \033[97m]\033[0m %s\n" "$TIMESTAMP" "$COLOR" "$PADDED_TAG" "$MESSAGE"
 }
 
 # Log a captured multi-line command output, one indented line per row.
@@ -135,20 +134,11 @@ log_block() {
 # ---------------------------[ Exit Function ]---------------------------
 complete_script() {
     local EXIT_CODE="${1:-0}"
-    local SCRIPT_END_TIME
-    SCRIPT_END_TIME=$(date +%s%N)
-    local DURATION_NS=$(( SCRIPT_END_TIME - SCRIPT_START_TIME ))
-    local DURATION_S=$(( DURATION_NS / 1000000000 ))
-    local DURATION_MS=$(( (DURATION_NS % 1000000000) / 10000000 ))
-    local DURATION_FORMATTED
-    DURATION_FORMATTED=$(printf "%02d:%02d:%02d.%02d" \
-        $(( DURATION_S / 3600 )) \
-        $(( (DURATION_S % 3600) / 60 )) \
-        $(( DURATION_S % 60 )) \
-        "$DURATION_MS")
-    write_log "Runtime $DURATION_FORMATTED" "Info"
-    write_log "Exit $EXIT_CODE" "Info"
-    write_log "==================== End ====================" "End"
+    # $SECONDS = seconds since the script started. Not `date +%s%N`: macOS date has no %N,
+    # and the resulting arithmetic error made bash skip the exit below and run on.
+    write_log "Runtime $(printf '%02d:%02d:%02d' $((SECONDS / 3600)) $((SECONDS % 3600 / 60)) $((SECONDS % 60)))" "info"
+    write_log "Exit $EXIT_CODE" "info"
+    write_log "==================== End ====================" "end"
     exit "$EXIT_CODE"
 }
 
@@ -167,13 +157,11 @@ HOSTNAME=$(hostname)
 ERRORS=0
 FAILED_PKGS=()
 
-write_log "==================== Start ====================" "Start"
-write_log "$HOSTNAME | $(whoami) | $SCRIPT_NAME" "Info"
-write_log "Triggered by Intune scheduled run" "Info"
-write_log "Running as: $(whoami) (uid $(id -u)) | greedy=$GREEDY_AUTO_UPDATES" "Debug"
+write_log "==================== Start ====================" "start"
+write_log "$HOSTNAME | $(whoami) | $SCRIPT_NAME" "info"
+write_log "Running as: $(whoami) (uid $(id -u)) | greedy=$GREEDY_AUTO_UPDATES" "debug"
 
 # ---------------------------[ Locate Homebrew + owner ]---------------------------
-write_log "Locating Homebrew and its owning user..." "Get"
 ARCH=$(uname -m)
 if [ "$ARCH" = "arm64" ]; then
     BREW="/opt/homebrew/bin/brew"
@@ -181,18 +169,18 @@ else
     BREW="/usr/local/bin/brew"
 fi
 if [ ! -x "$BREW" ]; then
-    write_log "Homebrew not found at $BREW — nothing to update (deploy Homebrew first)." "Error"
+    write_log "Homebrew missing at $BREW - nothing to update." "error"
     complete_script 1
 fi
 BREW_PREFIX="$(cd "$(dirname "$BREW")/.." && pwd)"
 BREW_OWNER="$(stat -f%Su "$BREW")"
 if [ -z "$BREW_OWNER" ] || [ "$BREW_OWNER" = "root" ]; then
-    write_log "Homebrew prefix is owned by '$BREW_OWNER' — cannot run brew as that user." "Error"
+    write_log "Homebrew owned by '$BREW_OWNER' - brew refuses root." "error"
     complete_script 1
 fi
 USER_HOME="$(dscl . -read "/Users/$BREW_OWNER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
 [ -d "$USER_HOME" ] || USER_HOME="/Users/$BREW_OWNER"
-write_log "Architecture: $ARCH | brew: $BREW | owner: $BREW_OWNER" "Get"
+write_log "Architecture: $ARCH | brew: $BREW | owner: $BREW_OWNER" "get"
 
 # ---------------------------[ Run brew as the owner ]---------------------------
 # Works whether the script runs as root (Intune) or already as the owner (manual test).
@@ -215,7 +203,7 @@ brew_as_owner() {
             PATH="$BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
             "$BREW" "$@"
     else
-        write_log "Not running as root or as brew owner '$BREW_OWNER' — cannot run brew." "Error"
+        write_log "Not running as root or as brew owner '$BREW_OWNER' - cannot run brew." "error"
         return 97
     fi
 }
@@ -245,16 +233,21 @@ setup_sudoers() {
     fi
     rm -f "$tmp"; return 1
 }
-trap remove_sudoers EXIT TERM INT HUP
+# Signals exit explicitly (which fires the EXIT trap); a cleanup-only handler would
+# swallow the signal and let the run continue.
+trap remove_sudoers EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 remove_sudoers   # clear any stale rule a prior killed run may have left behind
 
 # ---------------------------[ Resolve a cask's installed .app path ]---------------------------
 # Used by the greedy pass to compare the on-disk version against the tap.
 # Prints "<kind> <path>" where kind is:
-#   app — the cask installs a plain .app bundle (brew moves it itself)
-#   pkg — pkg/dmg-installer cask; the .app path was recovered from
+#   app - the cask installs a plain .app bundle (brew moves it itself)
+#   pkg - pkg/dmg-installer cask; the .app path was recovered from
 #         uninstall/zap stanzas (the macOS installer manages it)
-# NOTE: the JSON is passed via an env var (like build-pkg.sh does) — piping it
+# NOTE: the JSON is passed via an env var (like build-pkg.sh does) - piping it
 # to `python3 - << 'PY'` does NOT work, the heredoc clobbers the piped stdin.
 cask_app_path() {
     local json
@@ -270,11 +263,15 @@ def base(p): return str(p).rstrip("/").split("/")[-1]
 arts = c.get("artifacts") or []
 for a in arts:
     if isinstance(a, dict) and a.get("app"):
-        src=tgt=None
+        src=None
+        tgt=a.get("target")   # rename sits next to "app" in current JSON, inside the list in older ones
         for e in a["app"]:
             if isinstance(e, str): src = e
-            elif isinstance(e, dict) and e.get("target"): tgt = e["target"]
-        if tgt: print("app " + str(tgt)); sys.exit(0)
+            elif isinstance(e, dict) and e.get("target") and not tgt: tgt = e["target"]
+        if tgt:
+            tgt = str(tgt)
+            if not tgt.startswith("/"): tgt = "/Applications/" + tgt
+            print("app " + tgt); sys.exit(0)
         if src: print("app /Applications/" + base(src)); sys.exit(0)
 for a in arts:
     if not isinstance(a, dict): continue
@@ -328,7 +325,7 @@ with open(p, "w") as f:
 print(appdir)
 PY
 )
-        [ -n "$fixed" ] && write_log "  · $token: dropped stale explicit appdir '$fixed' from cask config." "Info"
+        [ -n "$fixed" ] && write_log "Repaired $token: dropped stale appdir '$fixed' from its cask config." "ok"
     done
     return 0
 }
@@ -337,68 +334,108 @@ PY
 # Homebrew
 # =============================================================================
 BREW_VERSION="$(brew_as_owner --version 2>/dev/null | head -1)"
-write_log "Homebrew: ${BREW_VERSION:-unknown}" "Get"
+write_log "Homebrew: ${BREW_VERSION:-unknown}" "get"
 
 # --- brew update (refresh index) ---
-write_log "Updating Homebrew package index..." "Run"
+write_log "Updating Homebrew package index..." "run"
 UPDATE_OUTPUT="$(brew_as_owner update 2>&1)"; UPDATE_EXIT=$?
 if [ $UPDATE_EXIT -ne 0 ]; then
-    write_log "brew update failed (exit $UPDATE_EXIT):" "Error"
-    log_block "Error" "$UPDATE_OUTPUT"
+    write_log "brew update failed (exit $UPDATE_EXIT):" "error"
+    log_block "error" "$UPDATE_OUTPUT"
+    FAILED_PKGS+=("brew-update")
     ERRORS=$(( ERRORS + 1 ))
 else
-    write_log "Package index updated." "Success"
+    write_log "Package index updated." "ok"
 fi
 
 # --- repair cask configs poisoned by old install wrappers (stale --appdir) ---
 heal_cask_configs
 
 # =============================================================================
-# Formulae (CLI tools) — always safe to brew-upgrade
+# Deployed apps still present?
+# =============================================================================
+# brew and a pkg receipt both outlive an app the user deleted. Our pkgs leave the receipt
+# <RECEIPT_PREFIX>.<token>, which Intune uses for detection: forgetting it when the app is
+# gone makes Intune see "not installed" and run the pkg again (required) or offer it again
+# (available); the pkg's postinstall then reinstalls. Only apps whose path brew names are
+# checked - a guessed path could be wrong and would trigger a reinstall every day.
+RECEIPT_PREFIX="com.intune-homebrew"   # keep equal to packageIdentifierPrefix in config.json
+
+verify_deployed_apps() {
+    local receipt token app_info app_path checked=0 removed=0
+    for receipt in $(pkgutil --pkgs 2>/dev/null | grep "^${RECEIPT_PREFIX}\."); do
+        token="${receipt#"${RECEIPT_PREFIX}".}"
+        # Undo the identifier escaping of modules/AppBuild.psm1 (ConvertTo-ReceiptId).
+        token="${token//.at./@}"
+        token="${token//.plus/+}"
+        app_info="$(cask_app_path "$token")"
+        app_path="${app_info#* }"
+        if [ -z "$app_info" ] || [ -z "$app_path" ]; then
+            write_log "  - $token: brew names no app path - not checked." "debug"
+            continue
+        fi
+        checked=$(( checked + 1 ))
+        [ -d "$app_path" ] && continue
+
+        if pkgutil --forget "$receipt" >/dev/null 2>&1; then
+            write_log "$token: $app_path deleted - receipt removed, Intune reinstalls." "warn"
+            removed=$(( removed + 1 ))
+        else
+            write_log "$token: $app_path deleted, but removing receipt $receipt failed." "error"
+            FAILED_PKGS+=("$token-receipt")
+            ERRORS=$(( ERRORS + 1 ))
+        fi
+    done
+    [ "$removed" -eq 0 ] && write_log "Deployed apps: $checked checked, all present." "ok"
+}
+verify_deployed_apps
+
+# =============================================================================
+# Formulae (CLI tools) - always safe to brew-upgrade
 # =============================================================================
 OUTDATED_F="$(brew_as_owner outdated --formula 2>/dev/null)"
 if [ -z "$OUTDATED_F" ]; then
-    write_log "Formulae: all up to date." "Success"
+    write_log "Formulae: all up to date." "ok"
 else
     F_COUNT=$(printf '%s\n' "$OUTDATED_F" | grep -c .)
-    write_log "Formulae outdated ($F_COUNT):" "Get"
-    while IFS= read -r P; do [ -n "$P" ] && write_log "  → $P" "Get"; done <<< "$OUTDATED_F"
-    write_log "Running brew upgrade --formula..." "Run"
+    write_log "Formulae outdated ($F_COUNT):" "get"
+    while IFS= read -r P; do [ -n "$P" ] && write_log "  -> $P" "get"; done <<< "$OUTDATED_F"
+    write_log "Running brew upgrade --formula..." "run"
     F_OUT="$(brew_as_owner upgrade --formula 2>&1)"; F_EXIT=$?
     if [ $F_EXIT -ne 0 ]; then
-        write_log "brew upgrade --formula failed (exit $F_EXIT):" "Error"
-        log_block "Error" "$F_OUT"
+        write_log "brew upgrade --formula failed (exit $F_EXIT):" "error"
+        log_block "error" "$F_OUT"
         FAILED_PKGS+=("formulae")
         ERRORS=$(( ERRORS + 1 ))
     else
-        log_block "Debug" "$F_OUT"
-        write_log "Formulae upgraded." "Success"
+        log_block "debug" "$F_OUT"
+        write_log "Formulae upgraded." "ok"
     fi
 fi
 
 # =============================================================================
-# Casks (GUI apps) that do NOT self-update — brew owns their updates
+# Casks (GUI apps) that do NOT self-update - brew owns their updates
 # =============================================================================
 OUTDATED_C="$(brew_as_owner outdated --cask 2>/dev/null)"
 if [ -z "$OUTDATED_C" ]; then
-    write_log "Casks (non-self-updating): all up to date." "Success"
+    write_log "Casks (non-self-updating): all up to date." "ok"
 else
     C_COUNT=$(printf '%s\n' "$OUTDATED_C" | grep -c .)
-    write_log "Casks outdated ($C_COUNT):" "Get"
-    while IFS= read -r P; do [ -n "$P" ] && write_log "  → $P" "Get"; done <<< "$OUTDATED_C"
-    write_log "Staging temporary sudoers rule for pkg-cask upgrades..." "Run"
-    setup_sudoers || write_log "Could not stage sudoers rule — pkg-type cask upgrades may prompt/fail." "Error"
-    write_log "Running brew upgrade --cask..." "Run"
+    write_log "Casks outdated ($C_COUNT):" "get"
+    while IFS= read -r P; do [ -n "$P" ] && write_log "  -> $P" "get"; done <<< "$OUTDATED_C"
+    write_log "Staging sudoers rule for pkg-cask upgrades..." "run"
+    setup_sudoers || write_log "sudoers rule failed - pkg-cask upgrades may fail." "warn"
+    write_log "Running brew upgrade --cask..." "run"
     C_OUT="$(brew_as_owner upgrade --cask 2>&1)"; C_EXIT=$?
     remove_sudoers
     if [ $C_EXIT -ne 0 ]; then
-        write_log "brew upgrade --cask failed (exit $C_EXIT):" "Error"
-        log_block "Error" "$C_OUT"
+        write_log "brew upgrade --cask failed (exit $C_EXIT):" "error"
+        log_block "error" "$C_OUT"
         FAILED_PKGS+=("casks")
         ERRORS=$(( ERRORS + 1 ))
     else
-        log_block "Debug" "$C_OUT"
-        write_log "Casks upgraded." "Success"
+        log_block "debug" "$C_OUT"
+        write_log "Casks upgraded." "ok"
     fi
 fi
 
@@ -419,12 +456,12 @@ SELF_UPDATERS="$(printf '%s' "$SELF_UPDATERS" | sed '/^$/d')"
 if [ "$GREEDY_AUTO_UPDATES" != "true" ]; then
     if [ -n "$SELF_UPDATERS" ]; then
         S_COUNT=$(printf '%s\n' "$SELF_UPDATERS" | grep -c .)
-        write_log "Leaving $S_COUNT self-updating cask(s) to the app's own updater (GREEDY_AUTO_UPDATES=false):" "Info"
-        while IFS= read -r P; do [ -n "$P" ] && write_log "  · $P" "Info"; done <<< "$SELF_UPDATERS"
+        write_log "Leaving $S_COUNT self-updating cask(s) to the app's own updater (GREEDY_AUTO_UPDATES=false):" "info"
+        while IFS= read -r P; do [ -n "$P" ] && write_log "  - $P" "info"; done <<< "$SELF_UPDATERS"
     fi
 else
     if [ -n "$SELF_UPDATERS" ]; then
-        write_log "Greedy pass over self-updating casks (skipping any already current on disk)..." "Run"
+        write_log "Self-updating casks (skipped when current on disk):" "info"
         while IFS= read -r TOKEN; do
             [ -z "$TOKEN" ] && continue
             TAP_VER="$(brew_as_owner info --cask "$TOKEN" --json=v2 2>/dev/null \
@@ -436,29 +473,29 @@ else
             [ -n "$APP_PATH" ] && [ -d "$APP_PATH" ] && \
                 DISK_VER="$(defaults read "$APP_PATH/Contents/Info" CFBundleShortVersionString 2>/dev/null)"
             if [ -n "$DISK_VER" ] && [ -n "$TAP_VER" ] && ver_ge "$DISK_VER" "$TAP_VER"; then
-                write_log "  · $TOKEN: on-disk $DISK_VER already >= tap $TAP_VER — self-updated, skipping." "Info"
+                write_log "  - $TOKEN: disk $DISK_VER >= tap $TAP_VER - skipped (self-updated)." "info"
                 continue
             fi
             # Optionally defer upgrades of OPEN .app-bundle casks (see
             # SKIP_RUNNING_APPS in the configuration block at the top).
-            # Match on the bundle path only — Electron apps rewrite their
+            # Match on the bundle path only - Electron apps rewrite their
             # helper process command lines, so deeper paths don't reliably match.
             if [ "$SKIP_RUNNING_APPS" = "true" ] && [ "$APP_KIND" = "app" ] && [ -n "$APP_PATH" ] && /usr/bin/pgrep -qf "$APP_PATH" 2>/dev/null; then
-                write_log "  · $TOKEN: app is currently running (disk='${DISK_VER:-?}' tap='${TAP_VER:-?}') — deferring to next run." "Info"
+                write_log "  - $TOKEN: app running - deferred to next run (disk ${DISK_VER:-?}, tap ${TAP_VER:-?})." "info"
                 continue
             fi
-            write_log "  → upgrading $TOKEN (disk='${DISK_VER:-?}' tap='${TAP_VER:-?}')..." "Run"
-            setup_sudoers || write_log "    Could not stage sudoers rule for $TOKEN." "Error"
+            write_log "  -> upgrading $TOKEN (disk ${DISK_VER:-?}, tap ${TAP_VER:-?})..." "run"
+            setup_sudoers || write_log "    sudoers rule failed for $TOKEN - upgrade may fail." "warn"
             G_OUT="$(brew_as_owner upgrade --cask "$TOKEN" --greedy 2>&1)"; G_EXIT=$?
             remove_sudoers
             if [ $G_EXIT -ne 0 ]; then
-                write_log "  $TOKEN upgrade failed (exit $G_EXIT):" "Error"
-                log_block "Error" "$G_OUT"
+                write_log "  $TOKEN upgrade failed (exit $G_EXIT):" "error"
+                log_block "error" "$G_OUT"
                 FAILED_PKGS+=("$TOKEN")
                 ERRORS=$(( ERRORS + 1 ))
             else
-                log_block "Debug" "$G_OUT"
-                write_log "  $TOKEN upgraded." "Success"
+                log_block "debug" "$G_OUT"
+                write_log "  $TOKEN upgraded." "ok"
             fi
         done <<< "$SELF_UPDATERS"
     fi
@@ -467,23 +504,23 @@ fi
 # =============================================================================
 # Cleanup
 # =============================================================================
-write_log "Running brew cleanup..." "Run"
+write_log "Running brew cleanup..." "run"
 CLEAN_OUT="$(brew_as_owner cleanup 2>&1)"
-log_block "Debug" "$CLEAN_OUT"
-write_log "Cleanup complete." "Success"
+log_block "debug" "$CLEAN_OUT"
+write_log "Cleanup complete." "ok"
 
 # =============================================================================
 # Summary
 # =============================================================================
 if [ $ERRORS -eq 0 ]; then
-    write_log "All sections completed without errors." "Success"
+    write_log "All sections completed without errors." "ok"
     complete_script 0
 fi
 
-write_log "$ERRORS issue(s) this run. Failed: ${FAILED_PKGS[*]}" "Error"
+write_log "$ERRORS failure(s) this run: ${FAILED_PKGS[*]}" "error"
 if [ "$FAIL_ON_PACKAGE_ERROR" = "true" ]; then
     complete_script 1
 else
-    write_log "FAIL_ON_PACKAGE_ERROR=false — reporting success to Intune; see errors above." "Info"
+    write_log "Reporting success to Intune despite errors (FAIL_ON_PACKAGE_ERROR=false)." "warn"
     complete_script 0
 fi

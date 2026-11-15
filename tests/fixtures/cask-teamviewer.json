@@ -1,0 +1,149 @@
+{
+ "token": "teamviewer",
+ "full_token": "teamviewer",
+ "old_tokens": [],
+ "tap": "homebrew/cask",
+ "name": [
+  "TeamViewer"
+ ],
+ "desc": "Remote access and connectivity software focused on security",
+ "homepage": "https://www.teamviewer.com/",
+ "url": "https://dl.teamviewer.com/download/version_15x/update/15.82.6/TeamViewer.pkg",
+ "url_specs": {},
+ "version": "15.82.6",
+ "autobump": true,
+ "no_autobump_message": null,
+ "skip_livecheck": false,
+ "installed": null,
+ "installed_time": null,
+ "bundle_version": null,
+ "bundle_short_version": null,
+ "pinned": false,
+ "pinned_version": null,
+ "outdated": false,
+ "sha256": "9acd5a6cefe859e81f85001b1b90279e02495f3829ced8df1a3b9d37f3d5bcf1",
+ "artifacts": [
+  {
+   "uninstall": [
+    {
+     "launchctl": [
+      "com.teamviewer.desktop",
+      "com.teamviewer.Helper",
+      "com.teamviewer.service",
+      "com.teamviewer.teamviewer",
+      "com.teamviewer.teamviewer_desktop",
+      "com.teamviewer.teamviewer_service",
+      "com.teamviewer.UninstallerHelper",
+      "com.teamviewer.UninstallerWatcher"
+     ],
+     "quit": [
+      "com.teamviewer.TeamViewer",
+      "com.teamviewer.TeamViewerUninstaller"
+     ],
+     "pkgutil": [
+      "com.teamviewer.AuthorizationPlugin",
+      "com.teamviewer.AuthorizationResources",
+      "com.teamviewer.remoteaudiodriver",
+      "com.teamviewer.teamviewer.*",
+      "TeamViewerUninstaller"
+     ],
+     "delete": [
+      "/Applications/TeamViewer.app",
+      "/Library/Preferences/com.teamviewer*"
+     ]
+    }
+   ]
+  },
+  {
+   "pkg": [
+    "TeamViewer.pkg"
+   ]
+  },
+  {
+   "postflight_steps": [
+    {
+     "steps": [
+      {
+       "name": "/Applications/TeamViewer.app",
+       "match": "full",
+       "attempts": 3,
+       "notices": [
+        "The TeamViewer package postinstall script launches the TeamViewer app",
+        "Attempting to close the TeamViewer app to avoid unwanted user intervention"
+       ],
+       "failure_message": "Unable to forcibly close TeamViewer",
+       "type": "terminate_process"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "zap": [
+    {
+     "trash": [
+      "/Library/Application Support/TeamViewer",
+      "~/Library/Application Support/TeamViewer",
+      "~/Library/Caches/com.teamviewer.TeamViewer",
+      "~/Library/Caches/TeamViewer",
+      "~/Library/Cookies/com.teamviewer.TeamViewer.binarycookies",
+      "~/Library/HTTPStorages/com.teamviewer.TeamViewer",
+      "~/Library/HTTPStorages/com.teamviewer.TeamViewer.binarycookies",
+      "~/Library/Logs/TeamViewer",
+      "~/Library/Preferences/com.teamviewer*",
+      "~/Library/Saved Application State/com.teamviewer.TeamViewer.savedState",
+      "~/Library/WebKit/com.teamviewer.TeamViewer"
+     ]
+    }
+   ]
+  }
+ ],
+ "caveats": null,
+ "caveats_rosetta": null,
+ "depends_on": {
+  "macos": {}
+ },
+ "conflicts_with": {
+  "cask": [
+   "teamviewer-host"
+  ]
+ },
+ "container": null,
+ "rename": [],
+ "auto_updates": true,
+ "deprecated": false,
+ "deprecation_date": null,
+ "deprecation_reason": null,
+ "deprecation_replacement_formula": null,
+ "deprecation_replacement_cask": null,
+ "deprecate_args": null,
+ "disabled": false,
+ "disable_date": null,
+ "disable_reason": null,
+ "disable_replacement_formula": null,
+ "disable_replacement_cask": null,
+ "disable_args": null,
+ "tap_git_head": "b6380956deb004cf88a7fdd1f8d6f8899fbfe88d",
+ "languages": [],
+ "ruby_source_path": "Casks/t/teamviewer.rb",
+ "ruby_source_checksum": {
+  "sha256": "9dd248459f92f28814baee0f775fd3f073e41f26f22fbcb3c9c83799db860d1c"
+ },
+ "supported_platforms": [
+  "golden_gate",
+  "arm64_golden_gate",
+  "tahoe",
+  "arm64_tahoe",
+  "sequoia",
+  "arm64_sequoia",
+  "sonoma",
+  "arm64_sonoma",
+  "ventura",
+  "arm64_ventura",
+  "monterey",
+  "arm64_monterey",
+  "big_sur",
+  "arm64_big_sur"
+ ],
+ "generated_date": "2026-11-15"
+}

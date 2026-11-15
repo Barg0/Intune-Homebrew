@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+templates/* text eol=lf
+*.ps1 text
+*.psm1 text
+*.bom binary
+*.pkg binary
