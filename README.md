@@ -136,7 +136,7 @@ Intune admin account. The tool creates two shell scripts in Intune and assigns t
 
 | Intune script | What it does on the Mac |
 |---|---|
-| **📦 App - Homebrew** | Installs the Command Line Tools, then the official Homebrew installer (checked against its published SHA-256 and Apple's notarization) |
+| **📦 App - Homebrew** | Installs the Command Line Tools, then the official Homebrew installer (checked against its published SHA-256 and Gatekeeper; an unnotarized release passes only with a valid signature from the team id pinned in `TRUSTED_TEAM_IDS`) |
 | **🔄 Update - Homebrew Apps** | Every day: upgrades all apps installed by Homebrew |
 
 Run **Check Homebrew prerequisites** any time to see if the scripts in Intune still match the

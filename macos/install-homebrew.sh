@@ -9,8 +9,9 @@
 #   1. Command Line Tools for Xcode - brew's hard dependency (git, clang).
 #      Installed headless through softwareupdate.
 #   2. The official Homebrew.pkg from the latest GitHub release, verified by the
-#      SHA-256 GitHub publishes for it and by Apple's notarization check, then
-#      installed for the logged-in user (the pkg refuses root).
+#      SHA-256 GitHub publishes for it and by Gatekeeper (unnotarized releases
+#      pass only with a valid signature from TRUSTED_TEAM_IDS), then installed
+#      for the logged-in user (the pkg refuses root).
 #   Exits 0 at once when brew already works, so it is safe to run daily.
 #
 # SUPPORTED
@@ -29,6 +30,9 @@ RELEASE_API_URL="https://api.github.com/repos/Homebrew/brew/releases/latest"
 PKG_ASSET_NAME="Homebrew.pkg"
 BREW="/opt/homebrew/bin/brew"
 MINIMUM_MACOS_MAJOR=15
+# Apple team ids (space separated) allowed to sign a Homebrew.pkg that Gatekeeper
+# rejects only as "Unnotarized Developer ID". Empty = never accept an unnotarized pkg.
+TRUSTED_TEAM_IDS="927JGANW46"
 CLT_TRIGGER_FILE="/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress"
 CLT_REGISTER_TIMEOUT=60
 
@@ -278,13 +282,31 @@ write_log "SHA-256 matches the release." "ok"
 
 # Gatekeeper's install assessment checks the Developer ID signature and notarization.
 GATEKEEPER_OUTPUT="$(spctl --assess --type install -vv "$PKG_PATH" 2>&1)"
-if [ $? -ne 0 ]; then
-    log_lines "error" "$GATEKEEPER_OUTPUT"
-    write_log "Gatekeeper rejected $PKG_ASSET_NAME - not installing." "error"
-    complete_script 1
+if [ $? -eq 0 ]; then
+    log_lines "debug" "$GATEKEEPER_OUTPUT"
+    write_log "Gatekeeper accepts signature and notarization." "ok"
+else
+    # Homebrew has shipped releases without a notarization ticket. Accept ONLY that
+    # one rejection reason, and only when the signature is valid and from a pinned team.
+    SIGNATURE_OUTPUT="$(pkgutil --check-signature "$PKG_PATH" 2>&1)"
+    SIGNATURE_EXIT=$?
+    SIGNER_TEAM_ID="$(printf '%s\n' "$SIGNATURE_OUTPUT" |
+        sed -n 's/^ *1\. Developer ID Installer: .*(\([A-Z0-9]\{10\}\))$/\1/p' | head -n 1)"
+    if printf '%s\n' "$GATEKEEPER_OUTPUT" | grep -q 'source=Unnotarized Developer ID' &&
+        [ "$SIGNATURE_EXIT" -eq 0 ] &&
+        printf '%s\n' "$SIGNATURE_OUTPUT" | grep -q 'Status: signed by a developer certificate issued by Apple for distribution' &&
+        [ -n "$SIGNER_TEAM_ID" ] &&
+        printf ' %s ' "$TRUSTED_TEAM_IDS" | grep -q " $SIGNER_TEAM_ID "; then
+        log_lines "debug" "$GATEKEEPER_OUTPUT"
+        log_lines "debug" "$SIGNATURE_OUTPUT"
+        write_log "$PKG_ASSET_NAME is not notarized; valid Developer ID signature from trusted team $SIGNER_TEAM_ID - continuing." "warn"
+    else
+        log_lines "error" "$GATEKEEPER_OUTPUT"
+        log_lines "error" "$SIGNATURE_OUTPUT"
+        write_log "Gatekeeper rejected $PKG_ASSET_NAME (signer team '${SIGNER_TEAM_ID:-none}', trusted: $TRUSTED_TEAM_IDS) - not installing." "error"
+        complete_script 1
+    fi
 fi
-log_lines "debug" "$GATEKEEPER_OUTPUT"
-write_log "Gatekeeper accepts signature and notarization." "ok"
 
 # ---------------------------[ 5. Install ]---------------------------
 write_log "Installing Homebrew $RELEASE_TAG for $INSTALL_USER..." "run"
