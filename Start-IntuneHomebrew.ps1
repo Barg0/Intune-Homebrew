@@ -30,6 +30,12 @@
     macOS - SW - RQ/AV - <App> groups when createAssignmentGroups is true). Without any app
     it only deploys the prerequisites.
 
+.PARAMETER Update
+    No menu. Rebuilds every cask app this tool already uploaded to Intune and uploads it
+    again, even when the brew version is unchanged (needed after a change to
+    templates/postinstall.sh). Assignments stay as they are. With -Token: only that app.
+    Formula scripts are compared by content, so -Deploy already updates them.
+
 .PARAMETER UseDeviceCode
     Sign in with a device code instead of the browser (hosts without a browser, SSH).
 
@@ -42,12 +48,15 @@
     ./Start-IntuneHomebrew.ps1 -Token teamviewer
 .EXAMPLE
     ./Start-IntuneHomebrew.ps1 -Deploy
+.EXAMPLE
+    ./Start-IntuneHomebrew.ps1 -Update
 #>
 [CmdletBinding()]
 param (
     [string]$Token,
     [switch]$NoMenu,
     [switch]$Deploy,
+    [switch]$Update,
     [switch]$UseDeviceCode,
     [string]$ConfigPath = (Join-Path $PSScriptRoot "config.json")
 )
@@ -81,6 +90,19 @@ function Connect-IntuneSession {
     catch {
         Write-Log "Sign-in failed: $($_.Exception.Message)" -Tag "Error"
         return $false
+    }
+}
+
+function Get-TenantAppToken {
+    # Tokens of the cask apps this tool already uploaded to the tenant; nothing on failure.
+    if (-not (Connect-IntuneSession)) { return }
+    try {
+        $tokens = @(Get-ManagedPkgToken)
+        Write-Log "Apps in Intune uploaded by this tool: $($tokens.Count)$(if ($tokens.Count -gt 0) { " ($($tokens -join ', '))" })" -Tag "Get"
+        return $tokens
+    }
+    catch {
+        Write-Log "Reading the apps in Intune failed: $($_.Exception.Message)" -Tag "Error"
     }
 }
 
@@ -320,6 +342,7 @@ function Select-BuildTarget {
         if ($script:pendingBuilds.Count -gt 0) {
             $menuItems += [PSCustomObject]@{ Id = "deploy-built"; Label = "Deploy built apps to Intune ($($script:pendingBuilds.Count))" }
         }
+        $menuItems += [PSCustomObject]@{ Id = "update-apps"; Label = "Update apps already in Intune (rebuild + re-upload)" }
         $menuItems += [PSCustomObject]@{ Id = "check-prerequisites"; Label = "Check Homebrew prerequisites (read-only)" }
         $deployLabel = "Deploy Homebrew prerequisites (All devices)"
         if ($script:prerequisiteSummary -eq "up to date") { $deployLabel = "Deploy Homebrew prerequisites (up to date - nothing to do)" }
@@ -336,6 +359,12 @@ function Select-BuildTarget {
             "deploy-prerequisites" { $note = (Invoke-PrerequisiteDeployment).Note; Wait-MenuReturn }
             "build-selected"       { return [PSCustomObject]@{ Tokens = $selection.ToArray(); Deploy = $false; GroupTokens = @() } }
             "build-config"         { return [PSCustomObject]@{ Tokens = $configTokens; Deploy = $false; GroupTokens = @() } }
+            "update-apps"          {
+                $tenantTokens = @(Get-TenantAppToken)
+                if ($tenantTokens.Count -gt 0) { return [PSCustomObject]@{ Tokens = $tenantTokens; Deploy = $true; GroupTokens = @(); Force = $true } }
+                $note = "no apps to update - see log"
+                Wait-MenuReturn
+            }
             "deploy-built"         {
                 $groupTokens = Select-GroupToken -Tokens @($script:pendingBuilds.Keys) -Selection $selection
                 if ($null -ne $groupTokens) { return [PSCustomObject]@{ Tokens = @(); Deploy = $true; GroupTokens = $groupTokens } }
@@ -389,10 +418,12 @@ function Invoke-AppDeployment {
     # Prerequisites first - every app depends on Homebrew - then each built app: casks as
     # PKG apps, formulae as shell scripts. Apps in $GroupTokens get their groups (casks RQ +
     # AV, formulae RQ - shell scripts have no "available"); the rest is uploaded unassigned.
+    # -Force (update): casks are uploaded even when Intune holds the same version.
     # Returns IsDeployed + Note.
     param(
         [Parameter(Mandatory)][object[]]$Builds,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$GroupTokens
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$GroupTokens,
+        [switch]$Force
     )
 
     Write-Host ""
@@ -414,11 +445,14 @@ function Invoke-AppDeployment {
                     $availableGroupId = Resolve-AssignmentGroup -Intent "AV" -AppName $build.DisplayName -Token $build.Token
                 }
             }
+            elseif ($Force) {
+                Write-Log "[$($build.Token)] Update - assignments stay as they are." -Tag "Info"
+            }
             else {
                 Write-Log "[$($build.Token)] No groups (not ticked) - uploaded unassigned." -Tag "Info"
             }
             if ($build.Kind -eq "cask") {
-                Publish-PkgApp -Build $build -RequiredGroupId $requiredGroupId -AvailableGroupId $availableGroupId | Out-Null
+                Publish-PkgApp -Build $build -RequiredGroupId $requiredGroupId -AvailableGroupId $availableGroupId -Force:$Force | Out-Null
             }
             else {
                 Publish-FormulaScript -Build $build -RequiredGroupId $requiredGroupId | Out-Null
@@ -455,7 +489,15 @@ Enable-ModernTls
 # An empty "apps": [] can come back as $null on 5.1; filter so the count is honest.
 $configTokens = @($config.apps | Where-Object { $_ })
 $appTokens = $configTokens
-if ($Token) {
+if ($Update) { $Deploy = $true }
+if ($Update -and -not $Token) {
+    $appTokens = @(Get-TenantAppToken)
+    if ($appTokens.Count -eq 0) {
+        Write-Log "Update: no app uploaded by this tool found in Intune - nothing to do." -Tag "Warn"
+        Complete-Script -ExitCode 0
+    }
+}
+elseif ($Token) {
     $appTokens = @($Token)
     Write-Log "Single app: $Token" -Tag "Info"
 }
@@ -479,7 +521,7 @@ elseif ((-not $NoMenu) -and (-not $Deploy) -and (Test-InteractiveConsole)) {
             $isDone = ($buildResult.FailedCount -eq 0)
         }
         if ($menuChoice.Deploy -and $script:pendingBuilds.Count -gt 0) {
-            $deployResult = Invoke-AppDeployment -Builds @($script:pendingBuilds.Values) -GroupTokens $menuChoice.GroupTokens
+            $deployResult = Invoke-AppDeployment -Builds @($script:pendingBuilds.Values) -GroupTokens $menuChoice.GroupTokens -Force:([bool]$menuChoice.Force)
             $note = (@($note, $deployResult.Note) | Where-Object { $_ }) -join "; "
             $isDone = $isDone -and $deployResult.IsDeployed
             if ($deployResult.IsDeployed) { $script:pendingBuilds.Clear() }
@@ -506,8 +548,8 @@ if ($Deploy) {
     if ($builds.Count -gt 0) {
         # Without the menu, config.json decides: createAssignmentGroups true = groups for every app.
         $groupTokens = @()
-        if ($config.createAssignmentGroups) { $groupTokens = @($builds | ForEach-Object { $_.Token }) }
-        $deployResult = Invoke-AppDeployment -Builds $builds -GroupTokens $groupTokens
+        if ($config.createAssignmentGroups -and -not $Update) { $groupTokens = @($builds | ForEach-Object { $_.Token }) }
+        $deployResult = Invoke-AppDeployment -Builds $builds -GroupTokens $groupTokens -Force:$Update
     }
     else {
         Write-Host ""

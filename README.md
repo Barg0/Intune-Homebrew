@@ -236,6 +236,7 @@ That's it. On the next check-in the Mac installs the app through Homebrew.
 |---|---|
 | `-Token <name>` | Build only this cask or formula, no menu |
 | `-Deploy` | No menu; build, deploy prerequisites, deploy the apps |
+| `-Update` | No menu; rebuild every cask app already in Intune and upload it again, even at the same version (use after a change to the install script). Assignments stay untouched. With `-Token`: only that app |
 | `-NoMenu` | Build the `config.json` list without the menu |
 | `-UseDeviceCode` | Sign in with a code instead of the browser |
 | `-ConfigPath <file>` | Settings file (default: `config.json`) |

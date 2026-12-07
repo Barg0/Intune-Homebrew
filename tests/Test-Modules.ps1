@@ -242,6 +242,17 @@ $digestCheck = [System.Security.Cryptography.SHA256]::Create().ComputeHash($plai
 Write-CheckResult "fileDigest is SHA-256 of the original" ($encryptionInfo.fileDigest -eq [Convert]::ToBase64String($digestCheck))
 Write-CheckResult "IV in the file equals initializationVector" ([Convert]::ToBase64String((Get-ByteSlice $protected.Bytes 32 16)) -eq $encryptionInfo.initializationVector)
 
+# ---------------------------[ 4c. Update: tokens from the app notes ]---------------------------
+$managedTokens = @(& $pkgModule {
+    function Get-IntuneGraphCollection { param($Path)
+        [PSCustomObject]@{ notes = "$notesMarker | token=firefox | version=1.0" }
+        [PSCustomObject]@{ notes = "someone else's app" }
+        [PSCustomObject]@{ notes = "$notesMarker | token=libreoffice@beta | version=2" }
+    }
+    Get-ManagedPkgToken
+})
+Write-CheckResult "managed tokens read from notes, foreign apps ignored ($($managedTokens -join ', '))" (($managedTokens -join ',') -eq 'firefox,libreoffice@beta')
+
 # ---------------------------[ 5. No name clashes with the Graph module ]---------------------------
 # Microsoft.Graph.Authentication exports aliases (e.g. Invoke-GraphRequest), and an alias
 # beats a function of the same name - every call then silently goes to the Graph cmdlet.

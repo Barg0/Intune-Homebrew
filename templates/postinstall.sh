@@ -80,6 +80,11 @@ complete_script() {
 # brew elevates the cask PKG install internally with:
 #   /usr/bin/sudo -u root -E LOGNAME=.. USER=.. USERNAME=.. -- /usr/sbin/installer ...
 # The leading env assignments require the SETENV tag, hence the exact rule below.
+# Standard (non-admin) brew owner: /Applications is root:admin, so brew retries its app move
+#   /usr/bin/sudo -A -E -- /bin/cp -pR <Caskroom>/X.app /Applications/X.app
+# without the rule: "sudo: a password is required". The list is every binary brew 7.0.19's cask
+# code retries with sudo for app casks (cask/artifact/moved.rb, app.rb, cask/utils.rb, quarantine.rb).
+# cp/chown/env as root equal full root, so the rule is root-equivalent while it exists (seconds).
 SUDOERS_FILE="/etc/sudoers.d/intune-brew-${CASK_TOKEN}"
 
 remove_sudoers() { rm -f "$SUDOERS_FILE" 2>/dev/null; }
@@ -89,7 +94,7 @@ setup_sudoers() {
     local owner="$1"
     local tmp
     tmp=$(mktemp) || return 1
-    printf '%s ALL=(root) NOPASSWD: SETENV: /usr/sbin/installer\n' "$owner" > "$tmp"
+    printf '%s ALL=(root) NOPASSWD: SETENV: /usr/sbin/installer, /bin/cp, /bin/mkdir, /bin/rmdir, /bin/rm, /bin/ln, /bin/chmod, /usr/bin/chgrp, /usr/sbin/chown, /usr/bin/xattr, /usr/bin/touch, /usr/bin/env\n' "$owner" > "$tmp"
     if /usr/sbin/visudo -cf "$tmp" >/dev/null 2>&1; then
         /usr/bin/install -m 0440 -o root -g wheel "$tmp" "$SUDOERS_FILE"
         rm -f "$tmp"
@@ -245,7 +250,7 @@ fi
 
 # ---------------------------[ Install via brew ]---------------------------
 if [ "$INSTALL_KIND" = "cask" ]; then
-    write_log "Staging sudoers rule (installer, NOPASSWD) for $BREW_OWNER..." "run"
+    write_log "Staging sudoers rule (installer + file tools, NOPASSWD) for $BREW_OWNER..." "run"
     if ! setup_sudoers "$BREW_OWNER"; then
         write_log "sudoers rule failed validation - pkg/dmg casks cannot install headless." "error"
         complete_script 1

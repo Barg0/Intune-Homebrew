@@ -215,6 +215,9 @@ brew_as_owner() {
 #   sudo launchctl remove <service>                     (launchd services)
 #   sudo -E -- /usr/bin/xargs -0 -- /bin/rm --          (pkgutil file lists)
 #   sudo pkgutil --forget <id>                          (package receipts)
+#   sudo -A -E -- /bin/cp -pR <Caskroom>/X.app /Applications/X.app   (standard-user owner:
+#       /Applications is root:admin; brew also retries mkdir, rmdir, rm, ln, chmod, chgrp, chown,
+#       xattr, touch, env with sudo - same list as templates/postinstall.sh)
 # Without these, pkg-casks like TeamViewer fail mid-upgrade with
 # "sudo: a terminal is required to read the password".
 # The rule is staged immediately before each upgrade and removed right after.
@@ -224,7 +227,7 @@ setup_sudoers() {
     [ "$(id -u)" -eq 0 ] || return 0   # only root can/need write sudoers; manual runs auth interactively
     local tmp
     tmp=$(mktemp) || return 1
-    printf '%s ALL=(root) NOPASSWD: SETENV: /usr/sbin/installer, /bin/launchctl, /usr/sbin/pkgutil, /usr/bin/xargs, /bin/rm, /usr/bin/pkill\n' "$BREW_OWNER" > "$tmp"
+    printf '%s ALL=(root) NOPASSWD: SETENV: /usr/sbin/installer, /bin/launchctl, /usr/sbin/pkgutil, /usr/bin/xargs, /usr/bin/pkill, /bin/ls, /bin/cp, /bin/mkdir, /bin/rmdir, /bin/rm, /bin/ln, /bin/chmod, /usr/bin/chgrp, /usr/sbin/chown, /usr/bin/xattr, /usr/bin/touch, /usr/bin/env\n' "$BREW_OWNER" > "$tmp"
     if /usr/sbin/visudo -cf "$tmp" >/dev/null 2>&1; then
         /usr/bin/install -m 0440 -o root -g wheel "$tmp" "$SUDOERS_FILE"
         rm -f "$tmp"

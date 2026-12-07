@@ -163,6 +163,15 @@ function Get-ManagedVersion {
     return ""
 }
 
+function Get-ManagedPkgToken {
+    # Brew tokens of every PKG app this tool uploaded, read from the notes ("token=<token>").
+    $tokens = @()
+    foreach ($app in @(Get-IntuneGraphCollection -Path "$mobileAppsPath`?`$filter=isof('$pkgAppType')")) {
+        if (([string]$app.notes) -match "$([regex]::Escape($notesMarker)).*\btoken=(\S+)") { $tokens += $Matches[1] }
+    }
+    return $tokens
+}
+
 function Find-PkgApp {
     # The macOS PKG app with that display name, or $null.
     param([Parameter(Mandatory)][string]$DisplayName)
@@ -229,7 +238,8 @@ function Set-PkgAppAssignment {
 function Publish-PkgApp {
     # Creates the app or updates it to the built version (same Intune app, new content),
     # skips the upload when Intune already holds this version, then assigns the groups.
-    param([Parameter(Mandatory)]$Build, [string]$RequiredGroupId, [string]$AvailableGroupId)
+    # -Force uploads even then: a changed postinstall does not change the brew version.
+    param([Parameter(Mandatory)]$Build, [string]$RequiredGroupId, [string]$AvailableGroupId, [switch]$Force)
 
     $name = $Build.DisplayName
     $existing = Find-PkgApp -DisplayName $name
@@ -241,7 +251,7 @@ function Publish-PkgApp {
         Write-Log "${name}: uploading $(Split-Path -Leaf $Build.PackagePath) (encrypted)..." -Tag "Run"
         Publish-PkgContent -AppId $appId -PackagePath $Build.PackagePath
     }
-    elseif ((Get-ManagedVersion -Notes $existing.notes) -eq $Build.Version) {
+    elseif ((-not $Force) -and (Get-ManagedVersion -Notes $existing.notes) -eq $Build.Version) {
         $appId = $existing.id
         Write-Log "${name}: version $($Build.Version) already in Intune - upload skipped." -Tag "Ok"
     }
@@ -258,4 +268,4 @@ function Publish-PkgApp {
     return $appId
 }
 
-Export-ModuleMember -Function Publish-PkgApp
+Export-ModuleMember -Function Publish-PkgApp, Get-ManagedPkgToken
